@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+resolve_script_dir() {
+  local source="${BASH_SOURCE[0]}"
+  local dir target
+
+  while [[ -L "$source" ]]; do
+    dir="$(cd "$(dirname "$source")" && pwd -P)"
+    target="$(readlink "$source")"
+    if [[ "$target" == /* ]]; then
+      source="$target"
+    else
+      source="$dir/$target"
+    fi
+  done
+
+  cd "$(dirname "$source")" && pwd -P
+}
+
+SCRIPT_DIR="$(resolve_script_dir)"
+# shellcheck source=../lib/agent-profile-common.sh
+source "$SCRIPT_DIR/../lib/agent-profile-common.sh"
+
+command_name="$(basename "$0")"
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  ap_usage "$command_name"
+  exit 0
+fi
+
+if [[ $# -eq 0 ]]; then
+  ap_usage "$command_name" >&2
+  exit 1
+fi
+
+if [[ "$1" == "list" || "$1" == "--list" ]]; then
+  shift
+  agent="${1:-all}"
+  if [[ "$agent" == "all" ]]; then
+    printf 'Codex profiles:\n'
+    ap_print_profiles codex
+    printf '\nClaude profiles:\n'
+    ap_print_profiles claude
+    exit 0
+  fi
+
+  ap_validate_agent "$agent" || ap_die "Unknown agent '$agent'. Expected codex, claude, or all."
+  ap_print_profiles "$agent"
+  exit 0
+fi
+
+agent="$1"
+shift
+ap_validate_agent "$agent" || ap_die "Unknown agent '$agent'. Expected codex or claude."
+
+if [[ $# -eq 0 ]]; then
+  ap_die "Missing mode. Expected cli or desktop."
+fi
+
+mode="$1"
+shift
+ap_validate_mode "$mode" || ap_die "Unknown mode '$mode'. Expected cli or desktop."
+
+profile_arg=''
+if [[ $# -gt 0 && "$1" != --* ]]; then
+  ap_validate_profile_name "$1" || ap_die "Invalid profile '$1'. Use letters, numbers, underscores, and hyphens."
+  if ap_profile_exists "$agent" "$1"; then
+    profile_arg="$1"
+    shift
+  else
+    profile_count="$(ap_list_profiles "$agent" | wc -l | tr -d ' ')"
+    if [[ "$profile_count" -ne 1 ]]; then
+      ap_die "Unknown profile '$1'. Run with 'agent-profile list $agent' to see available profiles."
+    fi
+  fi
+fi
+
+if [[ "$mode" == "cli" ]]; then
+  ap_run_cli "$agent" "$profile_arg" "$@"
+else
+  ap_run_desktop "$agent" "$profile_arg" "$@"
+fi
